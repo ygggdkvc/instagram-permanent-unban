@@ -165,7 +165,7 @@ async def info(callback: CallbackQuery):
     )
     await callback.answer()
 
-@dp.message(F.text)
+@dp.message(F.text & ~F.text.startswith("/"))
 async def receive_username(message: Message):
     user_id = message.from_user.id
     user = await get_user(user_id)
