@@ -319,6 +319,14 @@ async def main():
             )
 
             log.info("CHROMIUM_BROWSER_TEST_SUCCESS")
+            await page.goto(
+    "https://help.instagram.com/",
+    wait_until="domcontentloaded",
+    timeout=60000
+)
+
+log.info("INSTAGRAM_HELP_PAGE_TITLE: %s", await page.title())
+log.info("INSTAGRAM_HELP_PAGE_URL: %s", page.url)
             log.info("Instagram title: %s", await page.title())
 
             await browser.close()
