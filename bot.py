@@ -307,12 +307,7 @@ async def main():
         default=DefaultBotProperties(parse_mode=ParseMode.HTML)
     )
 
-    try:
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
-            page = await browser.new_page()
-
-                    await page.goto(
+            await page.goto(
             "https://www.instagram.com/",
             wait_until="domcontentloaded",
             timeout=60000
