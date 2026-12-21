@@ -1104,9 +1104,23 @@ async def support_sent_handler(callback: CallbackQuery):
         )
         return
 
-    timestamp = datetime.now(timezone.utc).strftime(
-        "%Y-%m-%d %H:%M:%S UTC"
+    updates = await get_case_updates(case_id)
+
+already_sent = any(
+    update.get("update_type") == "official_submission"
+    for update in updates
+)
+
+if already_sent:
+    await callback.answer(
+        "سبق تسجيل تأكيد إرسال الطلب.",
+        show_alert=True
     )
+    return
+
+timestamp = datetime.now(timezone.utc).strftime(
+    "%Y-%m-%d %H:%M:%S UTC"
+)
 
     await add_case_update(
         case_id,
