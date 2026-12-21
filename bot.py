@@ -11,7 +11,7 @@ from aiogram.types import (
 )
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-
+from playwright.async_api import async_playwright
 from database import init_db, add_user, get_user, set_user_status, create_case, get_case, list_open_cases, update_case, get_stats, get_user_open_case
 
 logging.basicConfig(level=logging.INFO)
@@ -301,6 +301,37 @@ async def help_cmd(message: Message):
 
 async def main():
     await init_db()
+
+    bot = Bot(
+        BOT_TOKEN,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML)
+    )
+
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            page = await browser.new_page()
+
+            await page.goto(
+                "https://www.instagram.com/",
+                wait_until="domcontentloaded",
+                timeout=60000
+            )
+
+            log.info("CHROMIUM_BROWSER_TEST_SUCCESS")
+            log.info("Instagram public page title: %s", await page.title())
+
+            await browser.close()
+
+    except Exception:
+        log.exception("CHROMIUM_BROWSER_TEST_FAILED")
+
+    log.info("Bot started")
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     log.info("Bot started")
     await dp.start_polling(bot)
