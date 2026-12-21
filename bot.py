@@ -319,7 +319,7 @@ async def main():
             )
 
             log.info("CHROMIUM_BROWSER_TEST_SUCCESS")
-            log.info("Instagram public page title: %s", await page.title())
+            log.info("Instagram title: %s", await page.title())
 
             await browser.close()
 
@@ -329,12 +329,6 @@ async def main():
     log.info("Bot started")
     await dp.start_polling(bot)
 
-
-if __name__ == "__main__":
-    asyncio.run(main())
-    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    log.info("Bot started")
-    await dp.start_polling(bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
