@@ -307,31 +307,42 @@ async def main():
         default=DefaultBotProperties(parse_mode=ParseMode.HTML)
     )
 
-            await page.goto(
-            "https://www.instagram.com/",
-            wait_until="domcontentloaded",
-            timeout=60000
-        )
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
 
-        log.info("CHROMIUM_BROWSER_TEST_SUCCESS")
-        log.info("Instagram title: %s", await page.title())
+            try:
+                page = await browser.new_page()
 
-        await page.goto(
-            "https://help.instagram.com/",
-            wait_until="domcontentloaded",
-            timeout=60000
-        )
+                await page.goto(
+                    "https://www.instagram.com/",
+                    wait_until="domcontentloaded",
+                    timeout=60000
+                )
 
-        log.info("INSTAGRAM_HELP_PAGE_TITLE: %s", await page.title())
-        log.info("INSTAGRAM_HELP_PAGE_URL: %s", page.url)
+                log.info("CHROMIUM_BROWSER_TEST_SUCCESS")
+                log.info("Instagram title: %s", await page.title())
 
-        await browser.close()
+                await page.goto(
+                    "https://help.instagram.com/",
+                    wait_until="domcontentloaded",
+                    timeout=60000
+                )
 
-except Exception:
-    log.exception("CHROMIUM_BROWSER_TEST_FAILED")
+                log.info(
+                    "INSTAGRAM_HELP_PAGE_TITLE: %s",
+                    await page.title()
+                )
+                log.info("INSTAGRAM_HELP_PAGE_URL: %s", page.url)
 
-log.info("Bot started")
-await dp.start_polling(bot)
+            finally:
+                await browser.close()
+
+    except Exception:
+        log.exception("CHROMIUM_BROWSER_TEST_FAILED")
+
+    log.info("Bot started")
+    await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
