@@ -195,40 +195,87 @@ async def receive_username(message: Message):
     )
     await send_admin_case(message.bot, case)
 
-case_id = int(callback.data.split(":")[1])
+@dp.callback_query(F.data.startswith("caseapprove:"))
+async def approve_case_submission(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("غير مصرح.", show_alert=True)
+        return
+
+    case_id = int(callback.data.split(":")[1])
+    case = await get_case(case_id)
+
+    if not case or case["status"] != "pending_approval":
+        await callback.answer("هذا الطلب تمت معالجته مسبقاً أو غير موجود.", show_alert=True)
+        return
+
+    await update_case(case_id, "submitted")
+
+    await callback.message.edit_text(
+        f"✅ وافق المدير على متابعة الطلب #{case_id}\n"
+        f"المستخدم: <code>{case['telegram_id']}</code>\n"
+        f"الحساب: <code>@{case['username']}</code>\n"
+        "موافقة إدارية داخل البوت فقط؛ ليست تأكيداً من Meta."
+    )
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(
+            text="🔎 فحص قنوات الدعم الرسمية",
+            callback_data=f"supportcheck:{case_id}"
+        )]
+    ])
+
+    await callback.bot.send_message(
+        case["telegram_id"],
+        f"✅ وافق المدير على متابعة طلبك رقم <b>#{case_id}</b> "
+        f"للحساب <code>@{case['username']}</code>.\n"
+        "يمكنك الضغط على الزر لفحص صفحة المساعدة الرسمية.\n"
+        "هذا الفحص لا يفتح قضية لدى Meta.",
+        reply_markup=keyboard
+    )
+
+    await callback.answer("تمت الموافقة على الطلب")
+    case_id = int(callback.data.split(":")[1])
 case = await get_case(case_id)
 
 if not case or case["status"] != "pending_approval":
     await callback.answer("هذا الطلب تمت معالجته مسبقاً أو غير موجود.", show_alert=True)
     return
 
-await update_case(case_id, "submitted")
+await update_case(case_id, "rejected")
 
 await callback.message.edit_text(
-    f"✅ وافق المدير على متابعة الطلب #{case_id}\n"
+    f"❌ تم رفض تقديم الطلب #{case_id}\n"
     f"المستخدم: <code>{case['telegram_id']}</code>\n"
-    f"الحساب: <code>@{case['username']}</code>\n"
-    "موافقة إدارية داخل البوت فقط؛ ليست تأكيداً من Meta."
+    f"الحساب: <code>@{case['username']}</code>"
 )
-
-keyboard = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(
-        text="🔎 فحص قنوات الدعم الرسمية",
-        callback_data=f"supportcheck:{case_id}"
-    )]
-])
 
 await callback.bot.send_message(
     case["telegram_id"],
-    f"✅ وافق المدير على متابعة طلبك رقم <b>#{case_id}</b> "
-    f"للحساب <code>@{case['username']}</code>.\n"
-    "يمكنك الضغط على الزر لفحص صفحة المساعدة الرسمية.\n"
-    "هذا الفحص لا يفتح قضية لدى Meta.",
-    reply_markup=keyboard
+    f"❌ لم يوافق المدير على تقديم طلبك رقم <b>#{case_id}</b> "
+    f"للحساب <code>@{case['username']}</code>."
 )
 
-await callback.answer("تمت الموافقة على الطلب")
-@dp.callback_query(F.data.startswith("supportcheck:"))
+await callback.answer("تم رفض الطلب")case_id = int(callback.data.split(":")[1])
+case = await get_case(case_id)
+
+if not case or case["status"] != "pending_approval":
+    await callback.answer("الطلب غير موجود أو تمت معالجته.", show_alert=True)
+    return
+
+await update_case(case_id, "rejected")
+
+await callback.message.edit_text(
+    f"❌ تم رفض الطلب #{case_id}\n"
+    f"المستخدم: <code>{case['telegram_id']}</code>\n"
+    f"الحساب: <code>@{case['username']}</code>"
+)
+
+await callback.bot.send_message(
+    case["telegram_id"],
+    f"❌ لم تتم الموافقة على طلبك #{case_id}."
+)
+
+await callback.answer("تم رفض الطلب")
 async def user_support_check(callback: CallbackQuery):
     case_id = int(callback.data.split(":")[1])
     case = await get_case(case_id)
