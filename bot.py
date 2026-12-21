@@ -269,7 +269,8 @@ async def admin_stats(message: Message):
         f"القضايا الكلية: {stats['cases']}\n"
         f"القضايا المفتوحة: {stats['open_cases']}\n"
         f"المستردة (بعد تأكيد المدير): {stats['restored']}"
-    )@dp.message(Command("support_test"))
+    )
+    @dp.message(Command("support_test"))
 async def support_test(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
