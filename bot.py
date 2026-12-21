@@ -1107,21 +1107,21 @@ async def support_sent_handler(callback: CallbackQuery):
 
     updates = await get_case_updates(case_id)
 
-already_sent = any(
-    update.get("update_type") == "official_submission"
-    for update in updates
-)
-
-if already_sent:
-    await callback.answer(
-        "سبق تسجيل تأكيد إرسال الطلب.",
-        show_alert=True
+    already_sent = any(
+        update.get("update_type") == "official_submission"
+        for update in updates
     )
-    return
 
-timestamp = datetime.now(timezone.utc).strftime(
-    "%Y-%m-%d %H:%M:%S UTC"
-)
+    if already_sent:
+        await callback.answer(
+            "سبق تسجيل تأكيد إرسال الطلب.",
+            show_alert=True
+        )
+        return
+
+    timestamp = datetime.now(timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%S UTC"
+    )
 
     await add_case_update(
         case_id,
@@ -1150,7 +1150,7 @@ timestamp = datetime.now(timezone.utc).strftime(
             "أفاد المستخدم بأنه أرسل الطلب بنفسه."
         )
     except Exception:
-        log.exception("SUPPORT_SENT_NOTIFICATION_FAILED") 
+        log.exception("SUPPORT_SENT_NOTIFICATION_FAILED")
 # =========================
 # HELP COMMAND
 # =========================
