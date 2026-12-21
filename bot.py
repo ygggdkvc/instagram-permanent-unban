@@ -195,70 +195,39 @@ async def receive_username(message: Message):
     )
     await send_admin_case(message.bot, case)
 
-@dp.callback_query(F.data.startswith("caseapprove:"))
-async def approve_case_submission(callback: CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("غير مصرح.", show_alert=True); return
-    case_id = int(callback.data.split(":")[1]); case = await get_case(case_id)
-    if not case or case["status"] != "pending_approval":
-        await callback.answer("هذا الطلب تمت معالجته مسبقاً أو غير موجود.", show_alert=True); return
-    await update_case(case_id, "submitted")
-    await callback.message.edit_text(f"✅ وافق المدير على متابعة الطلب #{case_id}\nالمستخدم: <code>{case['telegram_id']}</code>\nالحساب: <code>@{case['username']}</code>\nموافقة إدارية داخل البوت فقط؛ ليست تأكيداً من Meta.")
-    await callback.bot.send_message(case["telegram_id"], f"✅ وافق المدير على متابعة طلبك رقم <b>#{case_id}</b> للحساب <code>@{case['username']}</code> داخل البوت.\nلم يتم إرسال طلب إلى Meta أو فتح قضية لديها تلقائياً.")
-    await callback.answer("تمت الموافقة على الطلب")
+case_id = int(callback.data.split(":")[1])
+case = await get_case(case_id)
 
-@dp.callback_query(F.data.startswith("casereject:"))
-async def reject_case_submission(callback: CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("غير مصرح.", show_alert=True); return
-    case_id = int(callback.data.split(":")[1]); case = await get_case(case_id)
-    if not case or case["status"] != "pending_approval":
-        await callback.answer("هذا الطلب تمت معالجته مسبقاً أو غير موجود.", show_alert=True); return
-    await update_case(case_id, "rejected")
-    await callback.message.edit_text(f"❌ تم رفض تقديم الطلب #{case_id}\nالمستخدم: <code>{case['telegram_id']}</code>\nالحساب: <code>@{case['username']}</code>")
-    await callback.bot.send_message(case["telegram_id"], f"❌ لم يوافق المدير على تقديم طلبك رقم <b>#{case_id}</b> للحساب <code>@{case['username']}</code>.")
-    await callback.answer("تم رفض الطلب")
+if not case or case["status"] != "pending_approval":
+    await callback.answer("هذا الطلب تمت معالجته مسبقاً أو غير موجود.", show_alert=True)
+    return
 
-@dp.callback_query(F.data.startswith("status:"))
-async def change_status(callback: CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("غير مصرح.", show_alert=True)
-        return
-    _, case_id_s, status = callback.data.split(":")
-    case_id = int(case_id_s)
-    if status not in STATUS_AR:
-        await callback.answer("حالة غير معروفة.", show_alert=True)
-        return
-    current_case = await get_case(case_id)
-    if not current_case or current_case["status"] in ("pending_approval", "rejected"):
-        await callback.answer("يجب الموافقة على تقديم الطلب أولاً.", show_alert=True)
-        return
-    await update_case(case_id, status)
-    case = await get_case(case_id)
-    await callback.message.edit_reply_markup(reply_markup=admin_case_keyboard(case_id))
-    await callback.bot.send_message(
-        case["telegram_id"],
-        f"🔔 تحديث القضية <b>#{case_id}</b>\nالحالة الجديدة: <b>{STATUS_AR[status]}</b>"
-    )
-    await callback.answer("تم تحديث الحالة")
+await update_case(case_id, "submitted")
 
-@dp.message(Command("cases"))
-async def admin_cases(message: Message):
-    if message.from_user.id != ADMIN_ID:
-        return
-    cases = await list_open_cases()
-    if not cases:
-        await message.answer("لا توجد قضايا مفتوحة.")
-        return
-    for case in cases[:20]:
-        await message.answer(
-            f"#{case['id']} | @{case['username']} | {STATUS_AR.get(case['status'], case['status'])}\n"
-            f"المستخدم: <code>{case['telegram_id']}</code>\n"
-            f"آخر تحديث: {case['updated_at']}",
-            reply_markup=admin_case_keyboard(case["id"])
-        )
+await callback.message.edit_text(
+    f"✅ وافق المدير على متابعة الطلب #{case_id}\n"
+    f"المستخدم: <code>{case['telegram_id']}</code>\n"
+    f"الحساب: <code>@{case['username']}</code>\n"
+    "موافقة إدارية داخل البوت فقط؛ ليست تأكيداً من Meta."
+)
 
-@dp.message(Command("stats"))
+keyboard = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(
+        text="🔎 فحص قنوات الدعم الرسمية",
+        callback_data=f"supportcheck:{case_id}"
+    )]
+])
+
+await callback.bot.send_message(
+    case["telegram_id"],
+    f"✅ وافق المدير على متابعة طلبك رقم <b>#{case_id}</b> "
+    f"للحساب <code>@{case['username']}</code>.\n"
+    "يمكنك الضغط على الزر لفحص صفحة المساعدة الرسمية.\n"
+    "هذا الفحص لا يفتح قضية لدى Meta.",
+    reply_markup=keyboard
+)
+
+await callback.answer("تمت الموافقة على الطلب")@dp.message(Command("stats"))
 async def admin_stats(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
