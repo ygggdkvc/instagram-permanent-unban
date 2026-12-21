@@ -30,6 +30,8 @@ from database import (
     list_open_cases,
     update_case,
     get_stats,
+    add_case_update,
+    get_case_updates,
 )
 
 
