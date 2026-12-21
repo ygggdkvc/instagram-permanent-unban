@@ -271,7 +271,7 @@ async def admin_stats(message: Message):
         f"المستردة (بعد تأكيد المدير): {stats['restored']}"
     )
     
-    @dp.message(Command("support_test"))
+@dp.message(Command("support_test"))
 async def support_test(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
