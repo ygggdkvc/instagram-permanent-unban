@@ -2,198 +2,427 @@ import asyncio
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from html import escape
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
-    Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+    Message,
+    CallbackQuery,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
 )
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from playwright.async_api import async_playwright
-from database import init_db, add_user, get_user, set_user_status, create_case, get_case, list_open_cases, update_case, get_stats, get_user_open_case
 
-logging.basicConfig(level=logging.INFO)
-log = logging.getLogger("instagram-recovery-bot")
+from database import (
+    init_db,
+    add_user,
+    get_user,
+    set_user_status,
+    create_case,
+    get_case,
+    get_user_open_case,
+    list_open_cases,
+    update_case,
+    get_stats,
+)
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+
+# =========================
+# CONFIGURATION
+# =========================
+
+BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
-SUPPORT_INFO_URL = os.getenv("SUPPORT_INFO_URL", "https://help.instagram.com/")
 
-if not BOT_TOKEN or not ADMIN_ID:
-    raise RuntimeError("Set BOT_TOKEN and ADMIN_ID environment variables.")
+SUPPORT_INFO_URL = os.getenv(
+    "SUPPORT_INFO_URL",
+    "https://help.instagram.com/"
+)
 
-dp = Dispatcher()
+if not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN is missing.")
 
-def main_menu():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ تقديم حساب للمراجعة", callback_data="new_case")],
-        [InlineKeyboardButton(text="📂 حالة قضيتي", callback_data="my_case")],
-        [InlineKeyboardButton(text="ℹ️ معلومات مهمة", callback_data="info")]
-    ])
+if not ADMIN_ID:
+    raise RuntimeError("ADMIN_ID is missing.")
 
-def admin_case_keyboard(case_id: int):
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ الموافقة على تقديم الطلب", callback_data=f"caseapprove:{case_id}"), InlineKeyboardButton(text="❌ رفض تقديم الطلب", callback_data=f"casereject:{case_id}")],
-        [
-            InlineKeyboardButton(text="🟡 قيد المراجعة", callback_data=f"status:{case_id}:reviewing"),
-            InlineKeyboardButton(text="📨 متابعة عبر القناة الرسمية", callback_data=f"status:{case_id}:official_followup")
-        ],
-        [
-            InlineKeyboardButton(text="📝 نحتاج معلومات من المستخدم", callback_data=f"status:{case_id}:needs_user"),
-            InlineKeyboardButton(text="✅ تم استرداد الحساب", callback_data=f"status:{case_id}:restored")
-        ],
-        [InlineKeyboardButton(text="⛔ تعذر الاسترداد / إغلاق", callback_data=f"status:{case_id}:closed")]
-    ])
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
+
+log = logging.getLogger(__name__)
+
+bot = Bot(
+    token=BOT_TOKEN,
+    default=DefaultBotProperties(parse_mode=ParseMode.HTML)
+)
+
+dp = Dispatcher(storage=MemoryStorage())
+
+
+# =========================
+# CASE STATUSES
+# =========================
 
 STATUS_AR = {
-    "pending_approval": "بانتظار موافقة المدير على التقديم",
-    "rejected": "تم رفض تقديم الطلب من المدير",
-    "submitted": "وافق المدير على متابعة الطلب داخل البوت",
+    "pending_approval": "بانتظار موافقة المدير",
+    "submitted": "تمت الموافقة على الطلب",
     "reviewing": "قيد المراجعة",
-    "official_followup": "متابعة عبر القناة الرسمية (بحاجة إلى تأكيد خارجي)",
-    "needs_user": "نحتاج معلومات من صاحب الحساب",
-    "restored": "تم تأكيد استرداد الحساب",
-    "closed": "أُغلقت القضية"
+    "official_followup": "متابعة القنوات الرسمية",
+    "needs_user": "نحتاج معلومات من المستخدم",
+    "restored": "تمت استعادة الحساب",
+    "closed": "مغلقة",
+    "rejected": "مرفوضة",
 }
 
-def valid_username(value: str) -> str | None:
-    value = value.strip()
-    if value.startswith("https://www.instagram.com/"):
-        value = value.split("instagram.com/", 1)[1].split("/", 1)[0]
-    value = value.lstrip("@").strip()
-    if re.fullmatch(r"[A-Za-z0-9._]{1,30}", value):
-        return value
-    return None
 
-async def send_admin_case(bot: Bot, case):
-    text = (
-        f"🆕 <b>طلب يحتاج موافقتك قبل التقديم #{case['id']}</b>\n"
-        f"المستخدم: <code>{case['telegram_id']}</code>\n"
-        f"يوزر إنستغرام: <code>@{case['username']}</code>\n"
-        f"الحالة: {STATUS_AR.get(case['status'], case['status'])}\n"
-        f"وقت الإنشاء: {case['created_at']}\n\n"
-        "اختر الموافقة أو الرفض. لن يبدأ أي إجراء متابعة قبل موافقتك.\n"
-        "تنبيه: موافقتك هنا لا تعني أن Meta استلمت قضية. يلزم استخدام قناة دعم رسمية متاحة لصاحب الحساب."
+# =========================
+# USER STATES
+# =========================
+
+class CaseForm(StatesGroup):
+    waiting_username = State()
+
+
+# =========================
+# KEYBOARDS
+# =========================
+
+def main_keyboard():
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="➕ تقديم طلب جديد",
+                    callback_data="new_case"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="📁 قضيتي",
+                    callback_data="my_case"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="ℹ️ معلومات الدعم",
+                    callback_data="info"
+                )
+            ],
+        ]
     )
-    await bot.send_message(ADMIN_ID, text, reply_markup=admin_case_keyboard(case["id"]))
+
+
+def user_support_keyboard(case_id):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🔎 فحص صفحة المساعدة الرسمية",
+                    callback_data=f"supportcheck:{case_id}"
+                )
+            ]
+        ]
+    )
+
+
+def admin_user_keyboard(user_id):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ قبول المستخدم",
+                    callback_data=f"approve:{user_id}"
+                ),
+                InlineKeyboardButton(
+                    text="❌ رفض المستخدم",
+                    callback_data=f"reject:{user_id}"
+                ),
+            ]
+        ]
+    )
+
+
+def admin_case_keyboard(case_id):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ الموافقة على الطلب",
+                    callback_data=f"caseapprove:{case_id}"
+                ),
+                InlineKeyboardButton(
+                    text="❌ رفض الطلب",
+                    callback_data=f"casereject:{case_id}"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔄 قيد المراجعة",
+                    callback_data=f"status:{case_id}:reviewing"
+                ),
+                InlineKeyboardButton(
+                    text="📨 متابعة رسمية",
+                    callback_data=f"status:{case_id}:official_followup"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="📝 نحتاج معلومات",
+                    callback_data=f"status:{case_id}:needs_user"
+                ),
+                InlineKeyboardButton(
+                    text="✅ تمت الاستعادة",
+                    callback_data=f"status:{case_id}:restored"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔒 إغلاق القضية",
+                    callback_data=f"status:{case_id}:closed"
+                )
+            ],
+        ]
+    )
+
+
+# =========================
+# START COMMAND
+# =========================
 
 @dp.message(CommandStart())
-async def start(message: Message):
+async def start_handler(message: Message):
     user_id = message.from_user.id
-    await add_user(user_id, message.from_user.username or "")
+
+    username = message.from_user.username or str(user_id)
+
+    await add_user(user_id, username)
+
     user = await get_user(user_id)
-    if user["status"] == "approved" or user_id == ADMIN_ID:
+
+    if user["status"] == "pending":
         await message.answer(
-            "مرحباً بك في <b>Instagram Permanent Recovery Desk</b>.\n\n"
-            "أرسل اسم مستخدم إنستغرام للحساب المعطّل نهائياً، أو اختر من القائمة.",
-            reply_markup=main_menu()
+            "👋 أهلاً بك.\n\n"
+            "تم تسجيل طلب انضمامك.\n"
+            "يرجى انتظار موافقة المدير قبل استخدام خدمات البوت."
         )
-    elif user["status"] == "blocked":
-        await message.answer("تم إيقاف صلاحية استخدامك لهذا البوت. تواصل مع الإدارة إذا كنت تعتقد أن ذلك بالخطأ.")
-    else:
-        await message.answer("🔐 استخدام البوت يتطلب موافقة المدير. تم إرسال طلب الانضمام.")
+
         try:
-            kb = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="✅ موافقة", callback_data=f"approve:{user_id}"),
-                InlineKeyboardButton(text="❌ رفض", callback_data=f"reject:{user_id}")
-            ]])
-            await message.bot.send_message(
+            await bot.send_message(
                 ADMIN_ID,
-                f"طلب انضمام جديد\nالمعرف: <code>{user_id}</code>\nاسم تيليجرام: @{message.from_user.username or 'غير متوفر'}",
-                reply_markup=kb
+                "👤 مستخدم جديد يطلب الانضمام:\n\n"
+                f"الاسم: {escape(message.from_user.full_name)}\n"
+                f"المعرف: <code>{user_id}</code>\n"
+                f"Username: @{escape(username)}",
+                reply_markup=admin_user_keyboard(user_id)
             )
         except Exception:
-            log.exception("Could not notify admin")
+            log.exception("ADMIN_NEW_USER_NOTIFICATION_FAILED")
+
+        return
+
+    if user["status"] == "rejected":
+        await message.answer(
+            "❌ لم تتم الموافقة على انضمامك إلى البوت."
+        )
+        return
+
+    await message.answer(
+        "مرحباً بك في بوت متابعة طلبات حسابات إنستغرام.\n\n"
+        "اختر الخدمة التي تريدها:",
+        reply_markup=main_keyboard()
+    )
+
+
+# =========================
+# ADMIN USER APPROVAL
+# =========================
 
 @dp.callback_query(F.data.startswith("approve:"))
 async def approve_user(callback: CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("غير مصرح.", show_alert=True)
+        await callback.answer("غير مصرح لك.", show_alert=True)
         return
-    target = int(callback.data.split(":")[1])
-    await set_user_status(target, "approved")
-    await callback.message.edit_text(f"✅ تمت الموافقة على المستخدم <code>{target}</code>.")
-    await callback.bot.send_message(target, "تمت الموافقة على عضويتك. أرسل يوزر الحساب المعطّل للبدء.", reply_markup=main_menu())
+
+    user_id = int(callback.data.split(":")[1])
+
+    user = await get_user(user_id)
+
+    if not user or user["status"] != "pending":
+        await callback.answer(
+            "هذا المستخدم تمت معالجة طلبه مسبقاً.",
+            show_alert=True
+        )
+        return
+
+    await set_user_status(user_id, "approved")
+
+    await callback.message.edit_text(
+        f"✅ تمت الموافقة على المستخدم:\n"
+        f"<code>{user_id}</code>"
+    )
+
+    try:
+        await bot.send_message(
+            user_id,
+            "✅ تمت الموافقة على انضمامك.\n\n"
+            "يمكنك الآن استخدام خدمات البوت.",
+            reply_markup=main_keyboard()
+        )
+    except Exception:
+        log.exception("USER_APPROVAL_NOTIFICATION_FAILED")
+
     await callback.answer("تمت الموافقة")
+
 
 @dp.callback_query(F.data.startswith("reject:"))
 async def reject_user(callback: CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("غير مصرح.", show_alert=True)
+        await callback.answer("غير مصرح لك.", show_alert=True)
         return
-    target = int(callback.data.split(":")[1])
-    await set_user_status(target, "blocked")
-    await callback.message.edit_text(f"❌ تم رفض/إيقاف المستخدم <code>{target}</code>.")
-    await callback.bot.send_message(target, "لم تتم الموافقة على طلب الانضمام.")
+
+    user_id = int(callback.data.split(":")[1])
+
+    user = await get_user(user_id)
+
+    if not user or user["status"] != "pending":
+        await callback.answer(
+            "هذا المستخدم تمت معالجة طلبه مسبقاً.",
+            show_alert=True
+        )
+        return
+
+    await set_user_status(user_id, "rejected")
+
+    await callback.message.edit_text(
+        f"❌ تم رفض المستخدم:\n"
+        f"<code>{user_id}</code>"
+    )
+
+    try:
+        await bot.send_message(
+            user_id,
+            "❌ لم تتم الموافقة على انضمامك إلى البوت."
+        )
+    except Exception:
+        log.exception("USER_REJECTION_NOTIFICATION_FAILED")
+
     await callback.answer("تم الرفض")
 
+
+# =========================
+# NEW CASE
+# =========================
+
 @dp.callback_query(F.data == "new_case")
-async def new_case_prompt(callback: CallbackQuery):
+async def new_case_handler(
+    callback: CallbackQuery,
+    state: FSMContext
+):
     user = await get_user(callback.from_user.id)
-    if callback.from_user.id != ADMIN_ID and (not user or user["status"] != "approved"):
-        await callback.answer("تحتاج إلى موافقة المدير أولاً.", show_alert=True)
-        return
-    await callback.message.answer("أرسل يوزر الحساب فقط، مثال: <code>@example</code>")
-    await callback.answer()
 
-@dp.callback_query(F.data == "my_case")
-async def my_case(callback: CallbackQuery):
-    case = await get_user_open_case(callback.from_user.id)
-    if not case:
-        await callback.message.answer("لا توجد لديك قضية مفتوحة حالياً.")
-    else:
+    if not user or user["status"] != "approved":
+        await callback.answer(
+            "يجب موافقة المدير على عضويتك أولاً.",
+            show_alert=True
+        )
+        return
+
+    existing_case = await get_user_open_case(
+        callback.from_user.id
+    )
+
+    if existing_case:
         await callback.message.answer(
-            f"📂 قضيتك رقم <b>#{case['id']}</b>\n"
-            f"الحساب: <code>@{case['username']}</code>\n"
-            f"الحالة: <b>{STATUS_AR.get(case['status'], case['status'])}</b>\n"
-            f"آخر تحديث: {case['updated_at']}"
+            "لديك طلب سابق لم يتم إغلاقه بعد.\n"
+            f"رقم القضية: #{existing_case['id']}\n"
+            f"الحالة: {STATUS_AR.get(existing_case['status'], existing_case['status'])}"
         )
-    await callback.answer()
+        await callback.answer()
+        return
 
-@dp.callback_query(F.data == "info")
-async def info(callback: CallbackQuery):
+    await state.set_state(CaseForm.waiting_username)
+
     await callback.message.answer(
-        "ℹ️ <b>معلومات مهمة</b>\n"
-        "هذا البوت ينظم طلبات مراجعة الحسابات المعطّلة ويتابعها مع الإدارة.\n"
-        "لا توجد واجهة عامة من إنستغرام تسمح بفك التعطيل أو فتح محادثة بشرية تلقائياً بمجرد اليوزر. "
-        "الوصول إلى موظف دعم يعتمد على أهلية الحساب والقنوات التي تتيحها Meta.\n"
-        "قد يطلب إنستغرام من صاحب الحساب إثبات الملكية أو إكمال تحقق بشري. "
-        "لا ترسل كلمة مرورك أو رموز تسجيل الدخول لأي شخص.\n\n"
-        f"مركز المساعدة الرسمي: {SUPPORT_INFO_URL}"
+        "أرسل اسم مستخدم حساب إنستغرام.\n\n"
+        "مثال: instagram_user\n\n"
+        "أرسل اسم المستخدم فقط دون كلمة المرور."
     )
+
     await callback.answer()
 
-@dp.message(F.text & ~F.text.startswith("/"))
-async def receive_username(message: Message):
-    user_id = message.from_user.id
-    user = await get_user(user_id)
-    if user_id != ADMIN_ID and (not user or user["status"] != "approved"):
-        await message.answer("استخدام البوت يتطلب موافقة المدير. أرسل /start لطلب الانضمام.")
-        return
 
-    username = valid_username(message.text)
-    if not username:
-        await message.answer("لم أتعرف على اسم المستخدم. أرسل اليوزر فقط، مثل <code>@example</code>.")
-        return
+@dp.message(CaseForm.waiting_username)
+async def receive_case_username(
+    message: Message,
+    state: FSMContext
+):
+    user = await get_user(message.from_user.id)
 
-    existing = await get_user_open_case(user_id)
-    if existing:
+    if not user or user["status"] != "approved":
+        await state.clear()
         await message.answer(
-            f"لديك قضية مفتوحة بالفعل رقم <b>#{existing['id']}</b> للحساب <code>@{existing['username']}</code>.\n"
-            "يمكنك متابعة حالتها من زر «حالة قضيتي»."
+            "غير مصرح لك باستخدام هذه الخدمة."
         )
         return
 
-    case_id = await create_case(user_id, username)
-    case = await get_case(case_id)
-    await message.answer(
-        f"⏳ تم إرسال طلبك رقم <b>#{case_id}</b> للحساب <code>@{username}</code> إلى المدير.\n\n"
-        "لن يتم اعتماد الطلب أو بدء متابعته إلا بعد موافقة المدير. ستصلك رسالة عند الموافقة أو الرفض.\n"
-        "تنبيه: إرسال اليوزر وحده لا يتيح التحقق من ملكية الحساب أو فتح قضية لدى Meta تلقائياً، ولا يمكن ضمان الاسترداد."
+    username = message.text.strip().lstrip("@") if message.text else ""
+
+    if not re.fullmatch(r"[A-Za-z0-9._]{1,30}", username):
+        await message.answer(
+            "❌ اسم المستخدم غير صالح.\n"
+            "أرسل اسم مستخدم إنستغرام فقط."
+        )
+        return
+
+    existing_case = await get_user_open_case(
+        message.from_user.id
     )
-    await send_admin_case(message.bot, case)
+
+    if existing_case:
+        await state.clear()
+        await message.answer(
+            f"لديك قضية مفتوحة بالفعل رقم #{existing_case['id']}."
+        )
+        return
+
+    case_id = await create_case(
+        message.from_user.id,
+        username
+    )
+
+    await state.clear()
+
+    await message.answer(
+        "✅ تم تسجيل طلبك بنجاح.\n\n"
+        f"رقم الطلب: #{case_id}\n"
+        "الحالة: بانتظار موافقة المدير.\n\n"
+        "لن يتم تنفيذ أي متابعة قبل موافقة المدير."
+    )
+
+    try:
+        await bot.send_message(
+            ADMIN_ID,
+            "📥 طلب جديد يحتاج موافقتك:\n\n"
+            f"رقم الطلب: #{case_id}\n"
+            f"المستخدم: <code>{message.from_user.id}</code>\n"
+            f"حساب إنستغرام: @{escape(username)}\n"
+            "الحالة: بانتظار الموافقة.",
+            reply_markup=admin_case_keyboard(case_id)
+        )
+    except Exception:
+        log.exception("ADMIN_NEW_CASE_NOTIFICATION_FAILED")
+
+
+# =========================
+# ADMIN CASE APPROVAL
+# =========================
 
 @dp.callback_query(F.data.startswith("caseapprove:"))
 async def approve_case_submission(callback: CallbackQuery):
@@ -202,114 +431,269 @@ async def approve_case_submission(callback: CallbackQuery):
         return
 
     case_id = int(callback.data.split(":")[1])
+
     case = await get_case(case_id)
 
     if not case or case["status"] != "pending_approval":
-        await callback.answer("هذا الطلب تمت معالجته مسبقاً أو غير موجود.", show_alert=True)
+        await callback.answer(
+            "الطلب غير موجود أو تمت معالجته مسبقاً.",
+            show_alert=True
+        )
         return
 
     await update_case(case_id, "submitted")
 
-    await callback.message.edit_text(
-        f"✅ وافق المدير على متابعة الطلب #{case_id}\n"
-        f"المستخدم: <code>{case['telegram_id']}</code>\n"
-        f"الحساب: <code>@{case['username']}</code>\n"
-        "موافقة إدارية داخل البوت فقط؛ ليست تأكيداً من Meta."
-    )
-
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="🔎 فحص قنوات الدعم الرسمية",
-            callback_data=f"supportcheck:{case_id}"
-        )]
-    ])
-
-    await callback.bot.send_message(
-        case["telegram_id"],
-        f"✅ وافق المدير على متابعة طلبك رقم <b>#{case_id}</b> "
-        f"للحساب <code>@{case['username']}</code>.\n"
-        "يمكنك الضغط على الزر لفحص صفحة المساعدة الرسمية.\n"
-        "هذا الفحص لا يفتح قضية لدى Meta.",
-        reply_markup=keyboard
-    )
-
-    await callback.answer("تمت الموافقة على الطلب")
-    case_id = int(callback.data.split(":")[1])
-case = await get_case(case_id)
-
-if not case or case["status"] != "pending_approval":
-    await callback.answer("هذا الطلب تمت معالجته مسبقاً أو غير موجود.", show_alert=True)
-    return
-
-await update_case(case_id, "rejected")
-
-await callback.message.edit_text(
-    f"❌ تم رفض تقديم الطلب #{case_id}\n"
-    f"المستخدم: <code>{case['telegram_id']}</code>\n"
-    f"الحساب: <code>@{case['username']}</code>"
-)
-
-await callback.bot.send_message(
-    case["telegram_id"],
-    f"❌ لم يوافق المدير على تقديم طلبك رقم <b>#{case_id}</b> "
-    f"للحساب <code>@{case['username']}</code>."
-)
-
-await callback.answer("تم رفض الطلب")case_id = int(callback.data.split(":")[1])
-case = await get_case(case_id)
-
-if not case or case["status"] != "pending_approval":
-    await callback.answer("الطلب غير موجود أو تمت معالجته.", show_alert=True)
-    return
-
-await update_case(case_id, "rejected")
-
-await callback.message.edit_text(
-    f"❌ تم رفض الطلب #{case_id}\n"
-    f"المستخدم: <code>{case['telegram_id']}</code>\n"
-    f"الحساب: <code>@{case['username']}</code>"
-)
-
-await callback.bot.send_message(
-    case["telegram_id"],
-    f"❌ لم تتم الموافقة على طلبك #{case_id}."
-)
-
-await callback.answer("تم رفض الطلب")
-async def user_support_check(callback: CallbackQuery):
-    case_id = int(callback.data.split(":")[1])
     case = await get_case(case_id)
 
-    if not case or case["telegram_id"] != callback.from_user.id:
+    await callback.message.edit_text(
+        f"✅ تمت الموافقة على الطلب #{case_id}\n"
+        f"المستخدم: <code>{case['telegram_id']}</code>\n"
+        f"الحساب: @{escape(case['username'])}\n"
+        "الحالة: تمت الموافقة."
+    )
+
+    try:
+        await bot.send_message(
+            case["telegram_id"],
+            f"✅ وافق المدير على طلبك رقم #{case_id}.\n\n"
+            "يمكنك الآن فحص صفحة المساعدة الرسمية.",
+            reply_markup=user_support_keyboard(case_id)
+        )
+    except Exception:
+        log.exception("CASE_APPROVAL_NOTIFICATION_FAILED")
+
+    await callback.answer("تمت الموافقة على الطلب")
+
+
+# =========================
+# ADMIN CASE REJECTION
+# =========================
+
+@dp.callback_query(F.data.startswith("casereject:"))
+async def reject_case_submission(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
         await callback.answer("غير مصرح.", show_alert=True)
         return
 
-    if case["status"] not in ("submitted", "reviewing", "official_followup"):
-        await callback.answer("يجب موافقة المدير أولاً.", show_alert=True)
+    case_id = int(callback.data.split(":")[1])
+
+    case = await get_case(case_id)
+
+    if not case or case["status"] != "pending_approval":
+        await callback.answer(
+            "الطلب غير موجود أو تمت معالجته.",
+            show_alert=True
+        )
+        return
+
+    await update_case(case_id, "rejected")
+
+    await callback.message.edit_text(
+        f"❌ تم رفض الطلب #{case_id}\n"
+        f"المستخدم: <code>{case['telegram_id']}</code>\n"
+        f"الحساب: @{escape(case['username'])}"
+    )
+
+    try:
+        await bot.send_message(
+            case["telegram_id"],
+            f"❌ لم تتم الموافقة على طلبك رقم #{case_id}."
+        )
+    except Exception:
+        log.exception("CASE_REJECTION_NOTIFICATION_FAILED")
+
+    await callback.answer("تم رفض الطلب")
+
+
+# =========================
+# CHANGE CASE STATUS
+# =========================
+
+@dp.callback_query(F.data.startswith("status:"))
+async def change_status(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("غير مصرح.", show_alert=True)
+        return
+
+    _, case_id_s, status = callback.data.split(":")
+
+    case_id = int(case_id_s)
+
+    if status not in STATUS_AR:
+        await callback.answer(
+            "حالة غير معروفة.",
+            show_alert=True
+        )
+        return
+
+    current_case = await get_case(case_id)
+
+    if not current_case or current_case["status"] in (
+        "pending_approval",
+        "rejected"
+    ):
+        await callback.answer(
+            "يجب الموافقة على الطلب أولاً.",
+            show_alert=True
+        )
+        return
+
+    await update_case(case_id, status)
+
+    case = await get_case(case_id)
+
+    await callback.message.edit_reply_markup(
+        reply_markup=admin_case_keyboard(case_id)
+    )
+
+    try:
+        await bot.send_message(
+            case["telegram_id"],
+            f"🔔 تحديث القضية #{case_id}\n\n"
+            f"الحالة الجديدة: <b>{STATUS_AR[status]}</b>"
+        )
+    except Exception:
+        log.exception("CASE_STATUS_NOTIFICATION_FAILED")
+
+    await callback.answer("تم تحديث الحالة")
+
+
+# =========================
+# USER CASE STATUS
+# =========================
+
+@dp.callback_query(F.data == "my_case")
+async def my_case_handler(callback: CallbackQuery):
+    user = await get_user(callback.from_user.id)
+
+    if not user or user["status"] != "approved":
+        await callback.answer(
+            "يجب موافقة المدير أولاً.",
+            show_alert=True
+        )
+        return
+
+    case = await get_user_open_case(
+        callback.from_user.id
+    )
+
+    if not case:
+        await callback.message.answer(
+            "ليس لديك طلب مفتوح حالياً."
+        )
+        await callback.answer()
+        return
+
+    await callback.message.answer(
+        f"📁 معلومات قضيتك\n\n"
+        f"رقم القضية: #{case['id']}\n"
+        f"الحساب: @{escape(case['username'])}\n"
+        f"الحالة: {STATUS_AR.get(case['status'], case['status'])}\n"
+        f"تاريخ الإنشاء: {case['created_at']}\n"
+        f"آخر تحديث: {case['updated_at']}"
+    )
+
+    await callback.answer()
+
+
+# =========================
+# SUPPORT INFORMATION
+# =========================
+
+@dp.callback_query(F.data == "info")
+async def info_handler(callback: CallbackQuery):
+    user = await get_user(callback.from_user.id)
+
+    if not user or user["status"] != "approved":
+        await callback.answer(
+            "يجب موافقة المدير أولاً.",
+            show_alert=True
+        )
+        return
+
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="فتح مركز مساعدة إنستغرام",
+                    url=SUPPORT_INFO_URL
+                )
+            ]
+        ]
+    )
+
+    await callback.message.answer(
+        "ℹ️ معلومات الدعم\n\n"
+        "يمكنك زيارة مركز مساعدة إنستغرام الرسمي.\n\n"
+        "ملاحظة: فتح صفحة المساعدة لا يعني فتح قضية لدى Meta، "
+        "ولا يضمن الوصول إلى موظف دعم بشري.",
+        reply_markup=keyboard
+    )
+
+    await callback.answer()
+
+
+# =========================
+# USER SUPPORT PAGE CHECK
+# =========================
+
+@dp.callback_query(F.data.startswith("supportcheck:"))
+async def user_support_check(callback: CallbackQuery):
+    case_id = int(callback.data.split(":")[1])
+
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != callback.from_user.id:
+        await callback.answer(
+            "غير مصرح لك.",
+            show_alert=True
+        )
+        return
+
+    if case["status"] not in (
+        "submitted",
+        "reviewing",
+        "official_followup"
+    ):
+        await callback.answer(
+            "يجب موافقة المدير أولاً.",
+            show_alert=True
+        )
         return
 
     await callback.answer()
-    await callback.message.answer("⏳ جارٍ فحص صفحة المساعدة الرسمية...")
+
+    await callback.message.answer(
+        "⏳ جارٍ فحص صفحة المساعدة الرسمية..."
+    )
 
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
+            browser = await p.chromium.launch(
+                headless=True
+            )
 
             try:
                 page = await browser.new_page()
+
                 response = await page.goto(
                     "https://help.instagram.com/",
                     wait_until="domcontentloaded",
                     timeout=60000
                 )
 
-                status = response.status if response else "غير معروف"
+                status = (
+                    response.status
+                    if response
+                    else "غير معروف"
+                )
 
                 await callback.message.answer(
-                    "✅ انتهى فحص صفحة المساعدة الرسمية.\n"
+                    "✅ انتهى فحص صفحة المساعدة الرسمية.\n\n"
                     f"HTTP Status: {status}\n"
-                    f"العنوان: {page.url}\n"
-                    "هذا فحص للصفحة العامة فقط، ولا يفتح قضية أو يتواصل مع موظف Meta."
+                    f"العنوان: {escape(page.url)}\n\n"
+                    "هذا فحص للصفحة العامة فقط، "
+                    "ولا يفتح قضية لدى Meta أو يتواصل مع موظف دعم."
                 )
 
             finally:
@@ -317,32 +701,79 @@ async def user_support_check(callback: CallbackQuery):
 
     except Exception as e:
         log.exception("USER_SUPPORT_CHECK_FAILED")
+
         await callback.message.answer(
-            f"❌ تعذر الفحص: {str(e)[:400]}"
+            "❌ تعذر فحص صفحة المساعدة.\n"
+            f"{escape(str(e)[:400])}"
         )
+
+
+# =========================
+# ADMIN CASES COMMAND
+# =========================
+
+@dp.message(Command("cases"))
+async def admin_cases(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+
+    cases = await list_open_cases()
+
+    if not cases:
+        await message.answer(
+            "لا توجد قضايا مفتوحة."
+        )
+        return
+
+    for case in cases[:20]:
+        await message.answer(
+            f"📁 القضية #{case['id']}\n"
+            f"الحساب: @{escape(case['username'])}\n"
+            f"الحالة: {STATUS_AR.get(case['status'], case['status'])}\n"
+            f"المستخدم: <code>{case['telegram_id']}</code>\n"
+            f"آخر تحديث: {case['updated_at']}",
+            reply_markup=admin_case_keyboard(case["id"])
+        )
+
+
+# =========================
+# ADMIN STATISTICS
+# =========================
+
 @dp.message(Command("stats"))
 async def admin_stats(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
+
     stats = await get_stats()
+
     await message.answer(
-        "📊 <b>إحصائيات البوت</b>\n"
-        f"المستخدمون: {stats['users']}\n"
-        f"القضايا الكلية: {stats['cases']}\n"
-        f"القضايا المفتوحة: {stats['open_cases']}\n"
-        f"المستردة (بعد تأكيد المدير): {stats['restored']}"
+        "📊 إحصائيات البوت\n\n"
+        f"👥 عدد المستخدمين: {stats['users']}\n"
+        f"📁 إجمالي القضايا: {stats['cases']}\n"
+        f"🔄 القضايا المفتوحة: {stats['open_cases']}\n"
+        f"✅ الحسابات المستعادة: {stats['restored']}"
     )
-    
+
+
+# =========================
+# ADMIN SUPPORT TEST
+# =========================
+
 @dp.message(Command("support_test"))
 async def support_test(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
 
-    await message.answer("⏳ جارٍ اختبار الوصول إلى دعم Instagram...")
+    await message.answer(
+        "⏳ جارٍ اختبار الوصول إلى صفحة مساعدة إنستغرام..."
+    )
 
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
+            browser = await p.chromium.launch(
+                headless=True
+            )
 
             try:
                 page = await browser.new_page()
@@ -353,12 +784,16 @@ async def support_test(message: Message):
                     timeout=60000
                 )
 
-                status = response.status if response else "غير معروف"
+                status = (
+                    response.status
+                    if response
+                    else "غير معروف"
+                )
 
                 await message.answer(
-                    "✅ انتهى اختبار صفحة المساعدة.\n"
+                    "✅ انتهى اختبار صفحة المساعدة.\n\n"
                     f"HTTP Status: {status}\n"
-                    f"العنوان: {page.url}\n"
+                    f"العنوان: {escape(page.url)}\n\n"
                     "ملاحظة: هذا اختبار وصول للصفحة العامة، "
                     "وليس فتح قضية لدى Meta."
                 )
@@ -368,81 +803,106 @@ async def support_test(message: Message):
 
     except Exception as e:
         log.exception("SUPPORT_TEST_FAILED")
-        await message.answer(f"❌ فشل الاختبار: {str(e)[:500]}")
+
+        await message.answer(
+            "❌ فشل اختبار صفحة المساعدة.\n"
+            f"{escape(str(e)[:400])}"
+        )
+
+
+# =========================
+# ADMIN REPLY
+# =========================
 
 @dp.message(Command("reply"))
 async def admin_reply(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
-    parts = (message.text or "").split(maxsplit=2)
-    if len(parts) < 3 or not parts[1].isdigit():
-        await message.answer("الاستخدام: <code>/reply رقم_القضية نص_الرسالة</code>")
+
+    parts = message.text.split(maxsplit=2)
+
+    if len(parts) < 3:
+        await message.answer(
+            "طريقة الاستخدام:\n"
+            "<code>/reply USER_ID الرسالة</code>"
+        )
         return
-    case = await get_case(int(parts[1]))
-    if not case:
-        await message.answer("لم يتم العثور على القضية.")
+
+    try:
+        user_id = int(parts[1])
+    except ValueError:
+        await message.answer(
+            "❌ رقم المستخدم غير صحيح."
+        )
         return
-    await message.bot.send_message(case["telegram_id"], f"📩 رسالة بخصوص قضيتك #{case['id']}:\n\n{parts[2]}")
-    await message.answer("تم إرسال الرسالة للمستخدم.")
+
+    reply_text = parts[2]
+
+    try:
+        await bot.send_message(
+            user_id,
+            "📩 رسالة من إدارة البوت:\n\n"
+            f"{escape(reply_text)}"
+        )
+
+        await message.answer(
+            "✅ تم إرسال الرسالة."
+        )
+
+    except Exception as e:
+        log.exception("ADMIN_REPLY_FAILED")
+
+        await message.answer(
+            "❌ تعذر إرسال الرسالة.\n"
+            f"{escape(str(e)[:300])}"
+        )
+
+
+# =========================
+# HELP COMMAND
+# =========================
 
 @dp.message(Command("help"))
-async def help_cmd(message: Message):
-    if message.from_user.id == ADMIN_ID:
+async def help_handler(message: Message):
+    user = await get_user(message.from_user.id)
+
+    if not user or user["status"] != "approved":
         await message.answer(
-            "<b>أوامر المدير</b>\n"
-            "/cases — عرض القضايا المفتوحة\n"
-            "/stats — الإحصائيات\n"
-            "/reply رقم_القضية نص — مراسلة صاحب القضية\n"
-            "/help — المساعدة"
+            "يجب موافقة المدير على عضويتك أولاً."
         )
-    else:
-        await message.answer("استخدم الأزرار لإرسال يوزر الحساب ومتابعة القضية.")
+        return
+
+    await message.answer(
+        "📚 أوامر البوت:\n\n"
+        "/start - القائمة الرئيسية\n"
+        "/help - المساعدة\n\n"
+        "يمكنك تقديم طلب جديد ومتابعة حالة قضيتك "
+        "من خلال أزرار القائمة."
+    )
+
+
+# =========================
+# MAIN
+# =========================
 
 async def main():
     await init_db()
 
-    bot = Bot(
-        BOT_TOKEN,
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML)
+    log.info("DATABASE_INITIALIZED")
+
+    me = await bot.get_me()
+
+    log.info(
+        "BOT_STARTED: @%s | ID: %s",
+        me.username,
+        me.id
     )
 
-    try:
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
-
-            try:
-                page = await browser.new_page()
-
-                await page.goto(
-                    "https://www.instagram.com/",
-                    wait_until="domcontentloaded",
-                    timeout=60000
-                )
-
-                log.info("CHROMIUM_BROWSER_TEST_SUCCESS")
-                log.info("Instagram title: %s", await page.title())
-
-                await page.goto(
-                    "https://help.instagram.com/",
-                    wait_until="domcontentloaded",
-                    timeout=60000
-                )
-
-                log.info(
-                    "INSTAGRAM_HELP_PAGE_TITLE: %s",
-                    await page.title()
-                )
-                log.info("INSTAGRAM_HELP_PAGE_URL: %s", page.url)
-
-            finally:
-                await browser.close()
-
-    except Exception:
-        log.exception("CHROMIUM_BROWSER_TEST_FAILED")
-
-    log.info("Bot started")
     await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        log.info("BOT_STOPPED")
