@@ -1080,7 +1080,7 @@ async def user_case_report(message: Message):
     await message.answer(
         "✅ تم تسجيل ردك وإبلاغ المدير."
     )
-    @dp.callback_query(F.data.startswith("support_sent:"))
+@dp.callback_query(F.data.startswith("support_sent:"))
 async def support_sent_handler(callback: CallbackQuery):
     case_id = int(callback.data.split(":")[1])
 
