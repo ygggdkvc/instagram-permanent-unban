@@ -334,39 +334,36 @@ async def reject_user(callback: CallbackQuery):
 # NEW CASE
 # =========================
 
-@dp.callback_query(F.data == "new_case")
-async def new_case_handler(
-    callback: CallbackQuery,
-    state: FSMContext
-):
+@dp.callback_query(F.data == "my_case")
+async def my_case_handler(callback: CallbackQuery):
     user = await get_user(callback.from_user.id)
 
     if not user or user["status"] != "approved":
         await callback.answer(
-            "يجب موافقة المدير على عضويتك أولاً.",
+            "يجب موافقة المدير أولاً.",
             show_alert=True
         )
         return
 
-    existing_case = await get_user_open_case(
+    case = await get_user_open_case(
         callback.from_user.id
     )
 
-    if existing_case:
+    if not case:
         await callback.message.answer(
-            "لديك طلب سابق لم يتم إغلاقه بعد.\n"
-            f"رقم القضية: #{existing_case['id']}\n"
-            f"الحالة: {STATUS_AR.get(existing_case['status'], existing_case['status'])}"
+            "ليس لديك طلب مفتوح حالياً."
         )
         await callback.answer()
         return
 
-    await state.set_state(CaseForm.waiting_username)
-
     await callback.message.answer(
-        "أرسل اسم مستخدم حساب إنستغرام.\n\n"
-        "مثال: instagram_user\n\n"
-        "أرسل اسم المستخدم فقط دون كلمة المرور."
+        f"📁 معلومات قضيتك\n\n"
+        f"رقم القضية: #{case['id']}\n"
+        f"الحساب: @{escape(case['username'])}\n"
+        f"الحالة: {STATUS_AR.get(case['status'], case['status'])}\n"
+        f"تاريخ الإنشاء: {case['created_at']}\n"
+        f"آخر تحديث: {case['updated_at']}",
+        reply_markup=user_support_keyboard(case["id"])
     )
 
     await callback.answer()
