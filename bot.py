@@ -269,7 +269,42 @@ async def admin_stats(message: Message):
         f"القضايا الكلية: {stats['cases']}\n"
         f"القضايا المفتوحة: {stats['open_cases']}\n"
         f"المستردة (بعد تأكيد المدير): {stats['restored']}"
-    )
+    )@dp.message(Command("support_test"))
+async def support_test(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+
+    await message.answer("⏳ جارٍ اختبار الوصول إلى دعم Instagram...")
+
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+
+            try:
+                page = await browser.new_page()
+
+                response = await page.goto(
+                    "https://help.instagram.com/",
+                    wait_until="domcontentloaded",
+                    timeout=60000
+                )
+
+                status = response.status if response else "غير معروف"
+
+                await message.answer(
+                    "✅ انتهى اختبار صفحة المساعدة.\n"
+                    f"HTTP Status: {status}\n"
+                    f"العنوان: {page.url}\n"
+                    "ملاحظة: هذا اختبار وصول للصفحة العامة، "
+                    "وليس فتح قضية لدى Meta."
+                )
+
+            finally:
+                await browser.close()
+
+    except Exception as e:
+        log.exception("SUPPORT_TEST_FAILED")
+        await message.answer(f"❌ فشل الاختبار: {str(e)[:500]}")
 
 @dp.message(Command("reply"))
 async def admin_reply(message: Message):
