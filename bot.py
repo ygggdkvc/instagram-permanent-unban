@@ -859,7 +859,215 @@ async def admin_reply(message: Message):
             f"{escape(str(e)[:300])}"
         )
 
+# =========================
+# CASE FOLLOW-UP COMMANDS
+# =========================
 
+@dp.message(Command("note"))
+async def admin_case_note(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+
+    parts = message.text.split(maxsplit=2)
+
+    if len(parts) < 3:
+        await message.answer(
+            "طريقة الاستخدام:\n"
+            "/note رقم_القضية الملاحظة"
+        )
+        return
+
+    try:
+        case_id = int(parts[1])
+    except ValueError:
+        await message.answer("رقم القضية غير صحيح.")
+        return
+
+    case = await get_case(case_id)
+
+    if not case:
+        await message.answer("القضية غير موجودة.")
+        return
+
+    note = parts[2]
+
+    await add_case_update(
+        case_id,
+        message.from_user.id,
+        "admin",
+        note,
+        "internal_note"
+    )
+
+    await message.answer(
+        f"✅ تمت إضافة ملاحظة داخلية للقضية #{case_id}."
+    )
+
+
+@dp.message(Command("send"))
+async def admin_case_send(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+
+    parts = message.text.split(maxsplit=2)
+
+    if len(parts) < 3:
+        await message.answer(
+            "طريقة الاستخدام:\n"
+            "/send رقم_القضية الرسالة"
+        )
+        return
+
+    try:
+        case_id = int(parts[1])
+    except ValueError:
+        await message.answer("رقم القضية غير صحيح.")
+        return
+
+    case = await get_case(case_id)
+
+    if not case:
+        await message.answer("القضية غير موجودة.")
+        return
+
+    text_to_send = parts[2]
+
+    try:
+        await bot.send_message(
+            case["telegram_id"],
+            "📩 رسالة من إدارة متابعة قضيتك:\n\n"
+            f"{escape(text_to_send)}"
+        )
+
+        await add_case_update(
+            case_id,
+            message.from_user.id,
+            "admin",
+            text_to_send,
+            "outgoing_message"
+        )
+
+        await message.answer(
+            f"✅ تم إرسال الرسالة وتسجيلها في القضية #{case_id}."
+        )
+
+    except Exception:
+        log.exception("CASE_MESSAGE_SEND_FAILED")
+
+        await message.answer(
+            "❌ تعذر إرسال الرسالة للمستخدم."
+        )
+
+
+@dp.message(Command("history"))
+async def admin_case_history(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+
+    parts = message.text.split(maxsplit=1)
+
+    if len(parts) < 2:
+        await message.answer(
+            "طريقة الاستخدام:\n"
+            "/history رقم_القضية"
+        )
+        return
+
+    try:
+        case_id = int(parts[1])
+    except ValueError:
+        await message.answer("رقم القضية غير صحيح.")
+        return
+
+    case = await get_case(case_id)
+
+    if not case:
+        await message.answer("القضية غير موجودة.")
+        return
+
+    updates = await get_case_updates(case_id)
+
+    if not updates:
+        await message.answer(
+            f"لا توجد مراسلات مسجلة للقضية #{case_id}."
+        )
+        return
+
+    for update in updates:
+        role = (
+            "المدير"
+            if update["actor_role"] == "admin"
+            else "المستخدم"
+        )
+
+        kind = {
+            "internal_note": "ملاحظة داخلية",
+            "outgoing_message": "رسالة صادرة",
+            "user_reply": "رد المستخدم",
+        }.get(update["update_type"], "تحديث")
+
+        await message.answer(
+            f"📁 القضية #{case_id}\n"
+            f"النوع: {kind}\n"
+            f"المرسل: {role}\n"
+            f"التاريخ: {update['created_at']}\n\n"
+            f"{escape(update['message'])}"
+        )
+
+
+@dp.message(Command("report"))
+async def user_case_report(message: Message):
+    parts = message.text.split(maxsplit=2)
+
+    if len(parts) < 3:
+        await message.answer(
+            "طريقة الاستخدام:\n"
+            "/report رقم_القضية نص_الرد\n\n"
+            "استخدم هذا الأمر لإرسال رد وصلك من دعم إنستغرام."
+        )
+        return
+
+    try:
+        case_id = int(parts[1])
+    except ValueError:
+        await message.answer("رقم القضية غير صحيح.")
+        return
+
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != message.from_user.id:
+        await message.answer("هذه القضية غير موجودة في حسابك.")
+        return
+
+    if case["status"] in ("pending_approval", "rejected"):
+        await message.answer("لا يمكن تسجيل رد قبل موافقة المدير.")
+        return
+
+    reply_text = parts[2]
+
+    await add_case_update(
+        case_id,
+        message.from_user.id,
+        "user",
+        reply_text,
+        "user_reply"
+    )
+
+    try:
+        await bot.send_message(
+            ADMIN_ID,
+            "📩 وصل رد جديد من المستخدم:\n\n"
+            f"القضية: #{case_id}\n"
+            f"الحساب: @{escape(case['username'])}\n"
+            f"المستخدم: <code>{message.from_user.id}</code>\n\n"
+            f"{escape(reply_text)}"
+        )
+    except Exception:
+        log.exception("ADMIN_USER_REPLY_NOTIFICATION_FAILED")
+
+    await message.answer(
+        "✅ تم تسجيل ردك وإبلاغ المدير."
+    )
 # =========================
 # HELP COMMAND
 # =========================
