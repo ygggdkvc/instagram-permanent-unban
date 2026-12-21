@@ -126,7 +126,19 @@ def user_support_keyboard(case_id):
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🔎 فحص صفحة المساعدة الرسمية",
+                    text="🌐 الانتقال إلى مساعدة إنستغرام",
+                    url="https://help.instagram.com/"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="✅ أرسلت طلب الدعم",
+                    callback_data=f"support_sent:{case_id}"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔎 فحص صفحة المساعدة",
                     callback_data=f"supportcheck:{case_id}"
                 )
             ]
