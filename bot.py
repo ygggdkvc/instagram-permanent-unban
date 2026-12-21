@@ -1080,6 +1080,62 @@ async def user_case_report(message: Message):
     await message.answer(
         "✅ تم تسجيل ردك وإبلاغ المدير."
     )
+   @dp.callback_query(F.data.startswith("support_sent:"))
+async def support_sent_handler(callback: CallbackQuery):
+    case_id = int(callback.data.split(":")[1])
+
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != callback.from_user.id:
+        await callback.answer(
+            "غير مصرح لك.",
+            show_alert=True
+        )
+        return
+
+    if case["status"] not in (
+        "submitted",
+        "reviewing",
+        "official_followup"
+    ):
+        await callback.answer(
+            "يجب موافقة المدير أولاً.",
+            show_alert=True
+        )
+        return
+
+    timestamp = datetime.now(timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%S UTC"
+    )
+
+    await add_case_update(
+        case_id,
+        callback.from_user.id,
+        "user",
+        f"أفاد المستخدم بأنه أرسل طلب الدعم الرسمي بتاريخ {timestamp}",
+        update_type="official_submission"
+    )
+
+    await callback.answer("تم تسجيل تأكيد الإرسال.")
+
+    await callback.message.answer(
+        "✅ تم تسجيل تأكيدك بإرسال طلب الدعم.\n\n"
+        "سيتم إبلاغ المدير ومتابعة القضية.\n"
+        "ملاحظة: هذا التسجيل يعتمد على تأكيدك، "
+        "ولا يعني أن Meta استلمت الطلب أو فتحت قضية."
+    )
+
+    try:
+        await bot.send_message(
+            ADMIN_ID,
+            f"📨 تأكيد إرسال طلب دعم\n\n"
+            f"رقم القضية: #{case_id}\n"
+            f"معرّف المستخدم: {callback.from_user.id}\n"
+            f"التاريخ: {timestamp}\n\n"
+            "أفاد المستخدم بأنه أرسل الطلب بنفسه."
+        )
+    except Exception:
+        log.exception("SUPPORT_SENT_NOTIFICATION_FAILED") 
 # =========================
 # HELP COMMAND
 # =========================
