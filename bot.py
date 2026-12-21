@@ -227,7 +227,53 @@ await callback.bot.send_message(
     reply_markup=keyboard
 )
 
-await callback.answer("تمت الموافقة على الطلب")@dp.message(Command("stats"))
+await callback.answer("تمت الموافقة على الطلب")
+@dp.callback_query(F.data.startswith("supportcheck:"))
+async def user_support_check(callback: CallbackQuery):
+    case_id = int(callback.data.split(":")[1])
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != callback.from_user.id:
+        await callback.answer("غير مصرح.", show_alert=True)
+        return
+
+    if case["status"] not in ("submitted", "reviewing", "official_followup"):
+        await callback.answer("يجب موافقة المدير أولاً.", show_alert=True)
+        return
+
+    await callback.answer()
+    await callback.message.answer("⏳ جارٍ فحص صفحة المساعدة الرسمية...")
+
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+
+            try:
+                page = await browser.new_page()
+                response = await page.goto(
+                    "https://help.instagram.com/",
+                    wait_until="domcontentloaded",
+                    timeout=60000
+                )
+
+                status = response.status if response else "غير معروف"
+
+                await callback.message.answer(
+                    "✅ انتهى فحص صفحة المساعدة الرسمية.\n"
+                    f"HTTP Status: {status}\n"
+                    f"العنوان: {page.url}\n"
+                    "هذا فحص للصفحة العامة فقط، ولا يفتح قضية أو يتواصل مع موظف Meta."
+                )
+
+            finally:
+                await browser.close()
+
+    except Exception as e:
+        log.exception("USER_SUPPORT_CHECK_FAILED")
+        await callback.message.answer(
+            f"❌ تعذر الفحص: {str(e)[:400]}"
+        )
+@dp.message(Command("stats"))
 async def admin_stats(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
