@@ -1157,7 +1157,7 @@ async def receive_admin_reply(message: Message):
     try:
         await bot.send_message(
             user_id,
-            f"📩 رد من إدارة البوت بشأن قضيتك #{case_id}:\n\n"
+            f"📩 رد من {ADMIN_NAME} بشأن قضيتك #{case_id}:\n\n"
             f"{escape(reply_text)}"
         )
 
