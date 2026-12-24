@@ -67,6 +67,7 @@ bot = Bot(
 
 dp = Dispatcher(storage=MemoryStorage())
 user_message_waiting = {}
+admin_reply_waiting = {}
 
 # =========================
 # CASE STATUSES
