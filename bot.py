@@ -1295,6 +1295,78 @@ async def receive_admin_reply(message: Message):
     except Exception:
         logging.exception("ADMIN_REPLY_FAILED")
         await message.answer("تعذر إرسال الرد. تحقق من إمكانية مراسلة المستخدم.")
+@dp.callback_query(F.data.startswith("status_reason:"))
+async def start_status_reason(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("غير مصرح لك.", show_alert=True)
+        return
+
+    _, case_id_s, status = callback.data.split(":")
+    case_id = int(case_id_s)
+
+    if status not in STATUS_AR:
+        await callback.answer("حالة غير معروفة.", show_alert=True)
+        return
+
+    case = await get_case(case_id)
+
+    if not case or case["status"] in ("pending_approval", "rejected"):
+        await callback.answer("لا يمكن تغيير حالة هذه القضية.", show_alert=True)
+        return
+
+    admin_status_reason_waiting[callback.from_user.id] = (case_id, status)
+
+    await callback.answer()
+    await callback.message.answer(
+        f"📝 اكتب سبب تغيير حالة القضية #{case_id} إلى:\n"
+        f"{STATUS_AR[status]}"
+    )
+
+
+@dp.message(
+    lambda message: message.from_user.id in admin_status_reason_waiting
+    and bool(message.text)
+)
+async def receive_status_reason(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+
+    case_id, status = admin_status_reason_waiting.pop(message.from_user.id)
+    reason = message.text.strip()
+
+    if not reason:
+        await message.answer("الرجاء كتابة سبب واضح.")
+        return
+
+    case = await get_case(case_id)
+
+    if not case or case["status"] in ("pending_approval", "rejected"):
+        await message.answer("تعذر تحديث القضية.")
+        return
+
+    await update_case(case_id, status)
+
+    status_message = (
+        f"الحالة الجديدة: {STATUS_AR[status]}\n"
+        f"سبب التغيير: {reason}"
+    )
+
+    await add_case_update(
+        case_id,
+        ADMIN_ID,
+        "admin",
+        status_message,
+        update_type="status_update"
+    )
+
+    await bot.send_message(
+        case["telegram_id"],
+        f"🔔 تحديث القضية #{case_id}\n\n"
+        f"الحالة الجديدة: <b>{STATUS_AR[status]}</b>\n\n"
+        f"📝 السبب:\n{escape(reason)}"
+    )
+
+    await message.answer("✅ تم تحديث الحالة وإرسال السبب للمستخدم.")
 # =========================
 # MAIN
 # =========================
