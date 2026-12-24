@@ -1043,131 +1043,6 @@ async def admin_case_history(message: Message):
         )
 
 
-@dp.message(Command("report"))
-async def user_case_report(message: Message):
-    parts = message.text.split(maxsplit=2)
-
-    if len(parts) < 3:
-        await message.answer(
-            "طريقة الاستخدام:\n"
-            "/report رقم_القضية نص_الرد\n\n"
-            "استخدم هذا الأمر لإرسال رد وصلك من دعم إنستغرام."
-        )
-        return
-
-    try:
-        case_id = int(parts[1])
-    except ValueError:
-        await message.answer("رقم القضية غير صحيح.")
-        return
-
-    case = await get_case(case_id)
-
-    if not case or case["telegram_id"] != message.from_user.id:
-        await message.answer("هذه القضية غير موجودة في حسابك.")
-        return
-
-    if case["status"] in ("pending_approval", "rejected"):
-        await message.answer("لا يمكن تسجيل رد قبل موافقة المدير.")
-        return
-
-    reply_text = parts[2]
-
-    await add_case_update(
-        case_id,
-        message.from_user.id,
-        "user",
-        reply_text,
-        "user_reply"
-    )
-
-    try:
-        await bot.send_message(
-            ADMIN_ID,
-            "📩 وصل رد جديد من المستخدم:\n\n"
-            f"القضية: #{case_id}\n"
-            f"الحساب: @{escape(case['username'])}\n"
-            f"المستخدم: <code>{message.from_user.id}</code>\n\n"
-            f"{escape(reply_text)}"
-        )
-    except Exception:
-        log.exception("ADMIN_USER_REPLY_NOTIFICATION_FAILED")
-
-    await message.answer(
-        "✅ تم تسجيل ردك وإبلاغ المدير."
-    )
-
-@dp.callback_query(F.data.startswith("support_sent:"))
-async def support_sent_handler(callback: CallbackQuery):
-    case_id = int(callback.data.split(":")[1])
-
-    case = await get_case(case_id)
-
-    if not case or case["telegram_id"] != callback.from_user.id:
-        await callback.answer(
-            "غير مصرح لك.",
-            show_alert=True
-        )
-        return
-
-    if update.get("update_type") in (
-    "outgoing_message",
-    "user_reply",
-    "official_submission",
-    "status_update"
-):
-        await callback.answer(
-            "يجب موافقة المدير أولاً.",
-            show_alert=True
-        )
-        return
-
-    updates = await get_case_updates(case_id)
-
-    already_sent = any(
-        update.get("update_type") == "official_submission"
-        for update in updates
-    )
-
-    if already_sent:
-        await callback.answer(
-            "سبق تسجيل تأكيد إرسال الطلب.",
-            show_alert=True
-        )
-        return
-
-    timestamp = datetime.now(timezone.utc).strftime(
-        "%Y-%m-%d %H:%M:%S UTC"
-    )
-
-    await add_case_update(
-        case_id,
-        callback.from_user.id,
-        "user",
-        f"أفاد المستخدم بأنه أرسل طلب الدعم الرسمي بتاريخ {timestamp}",
-        update_type="official_submission"
-    )
-
-    await callback.answer("تم تسجيل تأكيد الإرسال.")
-
-    await callback.message.answer(
-        "✅ تم تسجيل تأكيدك بإرسال طلب الدعم.\n\n"
-        "سيتم إبلاغ المدير ومتابعة القضية.\n"
-        "ملاحظة: هذا التسجيل يعتمد على تأكيدك، "
-        "ولا يعني أن Meta استلمت الطلب أو فتحت قضية."
-    )
-
-    try:
-        await bot.send_message(
-            ADMIN_ID,
-            f"📨 تأكيد إرسال طلب دعم\n\n"
-            f"رقم القضية: #{case_id}\n"
-            f"معرّف المستخدم: {callback.from_user.id}\n"
-            f"التاريخ: {timestamp}\n\n"
-            "أفاد المستخدم بأنه أرسل الطلب بنفسه."
-        )
-    except Exception:
-        log.exception("SUPPORT_SENT_NOTIFICATION_FAILED")
 @dp.callback_query(F.data.startswith("user_history:"))
 async def user_case_history(callback: CallbackQuery):
     case_id = int(callback.data.split(":")[1])
@@ -1179,7 +1054,7 @@ async def user_case_history(callback: CallbackQuery):
 
     updates = await get_case_updates(case_id)
 
-visible_updates = [
+    visible_updates = [
         update for update in updates
         if update.get("update_type") in (
             "outgoing_message",
@@ -1198,12 +1073,12 @@ visible_updates = [
         return
 
     for update in visible_updates:
-kind = {
-    "outgoing_message": "رسالة من الإدارة",
-    "user_reply": "ردك",
-    "official_submission": "تأكيد إرسال الطلب",
-    "status_update": "تحديث حالة القضية"
-}.get(update.get("update_type"), "تحديث")
+        kind = {
+            "outgoing_message": "رسالة من الإدارة",
+            "user_reply": "ردك",
+            "official_submission": "تأكيد إرسال الطلب",
+            "status_update": "تحديث حالة القضية"
+        }.get(update.get("update_type"), "تحديث")
 
         await callback.message.answer(
             f"📜 سجل القضية #{case_id}\n"
