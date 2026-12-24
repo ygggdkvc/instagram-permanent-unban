@@ -1274,12 +1274,22 @@ async def receive_user_message(message: Message):
 
     try:
         await bot.send_message(
-            ADMIN_ID,
-            f"✉️ رسالة جديدة من صاحب القضية\n\n"
-            f"رقم القضية: #{case_id}\n"
-            f"معرف المستخدم: {message.from_user.id}\n\n"
-            f"الرسالة:\n{user_text}"
-        )
+    ADMIN_ID,
+    f"✉️ رسالة جديدة من صاحب القضية\n\n"
+    f"رقم القضية: #{case_id}\n"
+    f"معرف المستخدم: {message.from_user.id}\n\n"
+    f"الرسالة:\n{user_text}",
+    reply_markup=InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="↩️ الرد على المستخدم",
+                    callback_data=f"admin_reply:{case_id}:{message.from_user.id}"
+                )
+            ]
+        ]
+    )
+)
     except Exception:
         logging.exception("USER_MESSAGE_NOTIFICATION_FAILED")
 
