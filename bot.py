@@ -1154,7 +1154,7 @@ async def support_sent_handler(callback: CallbackQuery):
         )
     except Exception:
         log.exception("SUPPORT_SENT_NOTIFICATION_FAILED")
-        @dp.callback_query(F.data.startswith("user_history:"))
+@dp.callback_query(F.data.startswith("user_history:"))
 async def user_case_history(callback: CallbackQuery):
     case_id = int(callback.data.split(":")[1])
     case = await get_case(case_id)
