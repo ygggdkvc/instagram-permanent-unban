@@ -1179,12 +1179,13 @@ async def user_case_history(callback: CallbackQuery):
 
     updates = await get_case_updates(case_id)
 
-    visible_updates = [
+        visible_updates = [
         update for update in updates
         if update.get("update_type") in (
             "outgoing_message",
             "user_reply",
-            "official_submission"
+            "official_submission",
+            "status_update"
         )
     ]
 
