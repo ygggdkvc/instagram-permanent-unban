@@ -872,7 +872,7 @@ async def admin_reply(message: Message):
     try:
         await bot.send_message(
             user_id,
-            "📩 رسالة من إدارة البوت:\n\n"
+            f"📩 رسالة من {ADMIN_NAME}:\n\n"
             f"{escape(reply_text)}"
         )
 
