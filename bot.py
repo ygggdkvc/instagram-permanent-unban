@@ -41,6 +41,7 @@ from database import (
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
+ADMIN_NAME = "✪ رعــد || 𝑹𝑨𝑨𝑫 ✪"
 
 SUPPORT_INFO_URL = os.getenv(
     "SUPPORT_INFO_URL",
