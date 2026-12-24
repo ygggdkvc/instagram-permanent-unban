@@ -540,14 +540,10 @@ async def change_status(callback: CallbackQuery):
         return
 
     _, case_id_s, status = callback.data.split(":")
-
     case_id = int(case_id_s)
 
     if status not in STATUS_AR:
-        await callback.answer(
-            "حالة غير معروفة.",
-            show_alert=True
-        )
+        await callback.answer("حالة غير معروفة.", show_alert=True)
         return
 
     current_case = await get_case(case_id)
@@ -563,8 +559,17 @@ async def change_status(callback: CallbackQuery):
         return
 
     await update_case(case_id, status)
-
     case = await get_case(case_id)
+
+    status_message = f"تم تغيير حالة القضية إلى: {STATUS_AR[status]}"
+
+    await add_case_update(
+        case_id,
+        ADMIN_ID,
+        "admin",
+        status_message,
+        update_type="status_update"
+    )
 
     await callback.message.edit_reply_markup(
         reply_markup=admin_case_keyboard(case_id)
