@@ -1228,6 +1228,63 @@ async def help_handler(message: Message):
 # MAIN
 # =========================
 
+@dp.callback_query(F.data.startswith("user_message:"))
+async def start_user_message(callback: CallbackQuery):
+    case_id = int(callback.data.split(":")[1])
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != callback.from_user.id:
+        await callback.answer("غير مصرح لك.", show_alert=True)
+        return
+
+    user_message_waiting[callback.from_user.id] = case_id
+
+    await callback.answer()
+    await callback.message.answer(
+        "✉️ أرسل رسالتك إلى الإدارة الآن."
+    )
+
+
+@dp.message(
+    lambda message: message.from_user.id in user_message_waiting
+    and bool(message.text)
+)
+async def receive_user_message(message: Message):
+    case_id = user_message_waiting.pop(message.from_user.id)
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != message.from_user.id:
+        await message.answer("تعذر العثور على قضيتك.")
+        return
+
+    user_text = message.text.strip()
+
+    if not user_text:
+        await message.answer("الرجاء إرسال رسالة نصية.")
+        return
+
+    await add_case_update(
+        case_id,
+        message.from_user.id,
+        "user",
+        user_text,
+        update_type="user_reply"
+    )
+
+    try:
+        await bot.send_message(
+            ADMIN_ID,
+            f"✉️ رسالة جديدة من صاحب القضية\n\n"
+            f"رقم القضية: #{case_id}\n"
+            f"معرف المستخدم: {message.from_user.id}\n\n"
+            f"الرسالة:\n{user_text}"
+        )
+    except Exception:
+        logging.exception("USER_MESSAGE_NOTIFICATION_FAILED")
+
+    await message.answer(
+        "✅ تم تسجيل رسالتك وإبلاغ الإدارة."
+    )
 async def main():
     await init_db()
 
