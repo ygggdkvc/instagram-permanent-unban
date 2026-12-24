@@ -192,27 +192,27 @@ def admin_case_keyboard(case_id):
             [
                 InlineKeyboardButton(
                     text="🔄 قيد المراجعة",
-                    callback_data=f"status:{case_id}:reviewing"
+                    callback_data=f"status_reason:{case_id}:reviewing"
                 ),
                 InlineKeyboardButton(
                     text="📨 متابعة رسمية",
-                    callback_data=f"status:{case_id}:official_followup"
+                    callback_data=f"status_reason:{case_id}:official_followup"
                 ),
             ],
             [
                 InlineKeyboardButton(
                     text="📝 نحتاج معلومات",
-                    callback_data=f"status:{case_id}:needs_user"
+                    callback_data=f"status_reason:{case_id}:needs_user"
                 ),
                 InlineKeyboardButton(
                     text="✅ تمت الاستعادة",
-                    callback_data=f"status:{case_id}:restored"
+                    callback_data=f"status_reason:{case_id}:restored"
                 ),
             ],
             [
                 InlineKeyboardButton(
                     text="🔒 إغلاق القضية",
-                    callback_data=f"status:{case_id}:closed"
+                    callback_data=f"status_reason:{case_id}:closed"
                 )
             ],
         ]
