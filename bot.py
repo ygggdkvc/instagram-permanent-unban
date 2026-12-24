@@ -1197,11 +1197,12 @@ async def user_case_history(callback: CallbackQuery):
         return
 
     for update in visible_updates:
-        kind = {
-            "outgoing_message": "رسالة من الإدارة",
-            "user_reply": "ردك",
-            "official_submission": "تأكيد إرسال الطلب"
-        }.get(update.get("update_type"), "تحديث")
+kind = {
+    "outgoing_message": "رسالة من الإدارة",
+    "user_reply": "ردك",
+    "official_submission": "تأكيد إرسال الطلب",
+    "status_update": "تحديث حالة القضية"
+}.get(update.get("update_type"), "تحديث")
 
         await callback.message.answer(
             f"📜 سجل القضية #{case_id}\n"
