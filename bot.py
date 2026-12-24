@@ -1154,6 +1154,47 @@ async def support_sent_handler(callback: CallbackQuery):
         )
     except Exception:
         log.exception("SUPPORT_SENT_NOTIFICATION_FAILED")
+        @dp.callback_query(F.data.startswith("user_history:"))
+async def user_case_history(callback: CallbackQuery):
+    case_id = int(callback.data.split(":")[1])
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != callback.from_user.id:
+        await callback.answer("غير مصرح لك.", show_alert=True)
+        return
+
+    updates = await get_case_updates(case_id)
+
+    visible_updates = [
+        update for update in updates
+        if update.get("update_type") in (
+            "outgoing_message",
+            "user_reply",
+            "official_submission"
+        )
+    ]
+
+    await callback.answer()
+
+    if not visible_updates:
+        await callback.message.answer(
+            f"لا توجد مراسلات مسجلة في القضية #{case_id}."
+        )
+        return
+
+    for update in visible_updates:
+        kind = {
+            "outgoing_message": "رسالة من الإدارة",
+            "user_reply": "ردك",
+            "official_submission": "تأكيد إرسال الطلب"
+        }.get(update.get("update_type"), "تحديث")
+
+        await callback.message.answer(
+            f"📜 سجل القضية #{case_id}\n"
+            f"النوع: {kind}\n"
+            f"التاريخ: {escape(str(update.get('created_at', 'غير معروف')))}\n\n"
+            f"{escape(str(update.get('message', '')))}"
+        )
 # =========================
 # HELP COMMAND
 # =========================
