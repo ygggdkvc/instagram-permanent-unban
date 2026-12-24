@@ -1224,7 +1224,71 @@ async def help_handler(message: Message):
         "من خلال أزرار القائمة."
     )
 
+@dp.callback_query(F.data.startswith("admin_reply:"))
+async def start_admin_reply(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("غير مصرح لك.", show_alert=True)
+        return
 
+    parts = callback.data.split(":")
+    case_id = int(parts[1])
+    user_id = int(parts[2])
+
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != user_id:
+        await callback.answer("القضية غير موجودة.", show_alert=True)
+        return
+
+    admin_reply_waiting[callback.from_user.id] = (case_id, user_id)
+
+    await callback.answer()
+    await callback.message.answer(
+        f"↩️ اكتب ردك لصاحب القضية #{case_id} الآن."
+    )
+
+
+@dp.message(
+    lambda message: message.from_user.id in admin_reply_waiting
+    and bool(message.text)
+)
+async def receive_admin_reply(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+
+    case_id, user_id = admin_reply_waiting.pop(message.from_user.id)
+    reply_text = message.text.strip()
+
+    if not reply_text:
+        await message.answer("الرجاء كتابة رد نصي.")
+        return
+
+    case = await get_case(case_id)
+
+    if not case or case["telegram_id"] != user_id:
+        await message.answer("القضية غير موجودة.")
+        return
+
+    try:
+        await bot.send_message(
+            user_id,
+            f"📩 رد من إدارة البوت بشأن قضيتك #{case_id}:\n\n"
+            f"{escape(reply_text)}"
+        )
+
+        await add_case_update(
+            case_id,
+            ADMIN_ID,
+            "admin",
+            reply_text,
+            update_type="outgoing_message"
+        )
+
+        await message.answer("✅ تم إرسال الرد وحفظه في سجل القضية.")
+
+    except Exception:
+        logging.exception("ADMIN_REPLY_FAILED")
+        await message.answer("تعذر إرسال الرد. تحقق من إمكانية مراسلة المستخدم.")
 # =========================
 # MAIN
 # =========================
