@@ -147,6 +147,12 @@ def user_support_keyboard(case_id):
                     text="📜 سجل مراسلات قضيتي",
                     callback_data=f"user_history:{case_id}"
                 )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="✉️ إرسال رسالة إلى الإدارة",
+                    callback_data=f"user_message:{case_id}"
+                )
             ]
         ]
     )
