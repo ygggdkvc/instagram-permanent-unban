@@ -1110,11 +1110,12 @@ async def support_sent_handler(callback: CallbackQuery):
         )
         return
 
-    if case["status"] not in (
-        "submitted",
-        "reviewing",
-        "official_followup"
-    ):
+    if update.get("update_type") in (
+    "outgoing_message",
+    "user_reply",
+    "official_submission",
+    "status_update"
+):
         await callback.answer(
             "يجب موافقة المدير أولاً.",
             show_alert=True
